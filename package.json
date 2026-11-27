@@ -1,0 +1,43 @@
+{
+  "name": "dsh-session-tools",
+  "version": "0.4.3",
+  "description": "Delete sessions into a recycle-bin workspace, move them between workspaces, and hot-reload from the sidebar session menu.",
+  "type": "module",
+  "main": "lib/index.js",
+  "license": "MIT",
+  "private": false,
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "session",
+    "sidebar"
+  ],
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.4.0"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "client",
+    "install",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [],
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}
