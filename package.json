@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-tools",
-  "version": "0.4.3",
+  "version": "0.5.1",
   "description": "Delete sessions into a recycle-bin workspace, move them between workspaces, and hot-reload from the sidebar session menu.",
   "type": "module",
   "main": "lib/index.js",

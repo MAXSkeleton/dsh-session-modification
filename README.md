@@ -23,7 +23,7 @@ Workspace 记账与 jsonl 目录布局把这两件事补齐，不修改任何宿
 
 | 项目 | 要求 |
 | --- | --- |
-| DSH 运行时 | `>= 0.2.1-rc.2 < 0.4.0`（写入 `engines.dsh`，宿主据此做兼容性闸门） |
+| DSH 运行时 | `>= 0.2.1-rc.2 < 0.4.0`（写入 `engines.dsh`，宿主据此做兼容性闸门）；已在 0.2.1-rc.2 与 **0.2.2-rc.5** 上实测 |
 | Profile | desktop 或 web 均可（只要启用了 `webServer` 与 `workspaceRegistry`） |
 | 构建工具 | 不需要。宿主半是纯 ESM，浏览器半是手写 lazy-CJS |
 | 额外依赖 | 无 |
@@ -84,6 +84,25 @@ DSH 的会话日志是**多帧拼接的 zstd**（每批记录一个 frame）。N
 
 遇到 `session/verify-failed` 说明日志结构异常（例如手工改过），会话保持原位，可放心排查。
 
+## 更新记录
+
+### 0.5.1（2026-11-29）
+
+- **安装方式修正**：插件源码改放 `<profile>/dsh-bundles/dsh-session-tools`，并在 profile
+  `package.json` 里登记为 `file:dsh-bundles/dsh-session-tools` 依赖，由 pnpm 生成 `node_modules` 入口。
+  以前手工往 `node_modules` 里塞实体目录，它不是声明过的依赖，profile 跑 pnpm 安装 / 清理依赖时
+  会被当野目录删掉 —— 表现就是插件页显示「未安装 / 未运行」、
+  `cannot resolve profile bundle "dsh-session-tools"`。
+- `install/install.mjs` 安装时会自动跑一次 DSH 自带的 pnpm（`install` / `uninstall` 都跑），
+  并清掉旧方式留下的 `node_modules/dsh-session-tools` 残留。
+
+### 0.5.0（2026-11-28）
+
+- 适配 DSH **0.2.2-rc.5**：`workspaceRegistry` 方法与会话行 slot 均未变，实测通过。
+- `/api/info` 默认不再返回归档 / 置顶的完整 id 列表（客户端并不需要），只给数量；排查时加 `?full=1`。
+- `/api/health` 增加 `build`、`node` 字段，便于确认当前加载的是哪一份代码。
+- 浏览器半：页面切到后台时暂停热加载轮询；第二页子菜单支持 `Esc` 收起。
+
 ## 安装
 
 ### 推荐：安装脚本
@@ -98,21 +117,25 @@ node install/install.mjs --profile "$HOME/.dsh/profiles/desktop"
 
 脚本会：
 
-1. 把插件**复制**到 `<profile>/node_modules/dsh-session-tools`；
-2. 把 `dsh-session-tools` 追加进 `<profile>/package.json` 的 `dsh.profile.bundles`（去重）；
-3. 备份原清单到 `package.json.dsh-session-tools.bak`。
+1. 把插件源码放进 `<profile>/dsh-bundles/dsh-session-tools`；
+2. 在 `<profile>/package.json` 里登记 `"dsh-session-tools": "file:dsh-bundles/dsh-session-tools"`，
+   并把 `dsh-session-tools` 追加进 `dsh.profile.bundles`（去重），原清单备份为
+   `package.json.dsh-session-tools.bak`；
+3. 用 DSH 自带的 pnpm 跑一次 `pnpm install`，让 `node_modules` 里出现可解析的入口。
 
 然后 **完全退出并重新启动 DSH**（不是刷新页面）。
 
-> ⚠️ 不要用 junction / symlink 指向 profile 之外的目录来安装。DSH 在解析 profile bundle 时
-> 只认 profile 的 `node_modules` 与安装锚点，解析失败的包会被静默跳过（日志里可见
-> `skipping profile bundle ...`）。复制实体目录最稳。
+> 不要把插件目录直接拷进 `<profile>/node_modules`：那不是声明过的依赖，profile 下次
+> `pnpm install` / 依赖清理会把它当野目录删掉（页面显示「未安装」，日志是
+> `cannot resolve profile bundle ...`）。走 `dsh-bundles` + `file:` 依赖，pnpm 才知道它该留着。
 
 ### 手动安装
 
-1. 复制本目录到 `<DSH_HOME>/profiles/<profile>/node_modules/dsh-session-tools`；
-2. 在 `<profile>/package.json` 的 `dsh.profile.bundles` 数组里加入 `"dsh-session-tools"`；
-3. 重启 DSH。
+1. 复制本目录到 `<DSH_HOME>/profiles/<profile>/dsh-bundles/dsh-session-tools`；
+2. 在 `<profile>/package.json` 的 `dependencies` 里加入
+   `"dsh-session-tools": "file:dsh-bundles/dsh-session-tools"`，并在 `dsh.profile.bundles` 数组里加入 `"dsh-session-tools"`；
+3. 在该 profile 目录跑一次 `pnpm install`（找不到 pnpm 就用 DSH 自带的 `<runtime>/dependencies/pnpm/bin/pnpm.cjs`）；
+4. 重启 DSH。
 
 不需要改 `cordis.patch.yml`：包内自带的 patch 会在组装 profile 时把自己插入树中。
 
@@ -137,8 +160,8 @@ curl http://127.0.0.1:<port>/dsh-session-tools/api/health
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/dsh-session-tools/api/health` | 版本、会话根目录、回收站目录、各服务就绪状态 |
-| GET | `/dsh-session-tools/api/info` | 各 Workspace 的会话顺序、归档/置顶/活跃会话 id |
+| GET | `/dsh-session-tools/api/health` | 版本、构建号、Node 版本、会话根目录、回收站目录、各服务就绪状态 |
+| GET | `/dsh-session-tools/api/info` | 各 Workspace 及其会话顺序；归档/置顶只给数量（`archivedSessionCount`/`pinnedSessionCount`），排查时加 `?full=1` 取完整 id 列表 |
 | POST | `/dsh-session-tools/api/move-workspace` | `{ "sessionId": "...", "workspaceId": "..." }`；会话开着时返回 `{ queued: true }`，关闭后由后台自动搬 |
 | POST | `/dsh-session-tools/api/delete` | `{ "sessionId": "...", "permanent"?: boolean, "workspaceId"?: "..." }`；会话开着时返回 `{ queued: true }`，文件清理进待办队列 |
 | POST | `/dsh-session-tools/api/move` | `{ "sessionId": "...", "mode": "top"\|"bottom"\|"up"\|"down"\|"index", "index"?: number }`（同工作区内排序） |
@@ -168,8 +191,9 @@ curl http://127.0.0.1:<port>/dsh-session-tools/api/health
 node install/install.mjs --uninstall
 ```
 
-或手动：从 `dsh.profile.bundles` 删掉 `dsh-session-tools`、删除
-`<profile>/node_modules/dsh-session-tools`，重启 DSH。
+或手动：从 `dsh.profile.bundles` 删掉 `dsh-session-tools`、从 `dependencies` 删掉
+`"dsh-session-tools": "file:dsh-bundles/dsh-session-tools"`、删除 `<profile>/dsh-bundles/dsh-session-tools`，
+在 profile 目录跑一次 `pnpm install`，重启 DSH。
 
 误删的会话可从 `<DSH_HOME>/trash-sessions/` 原样搬回
 `sessions/<项目目录>/session-<id>/`，宿主会在下次稳定观察时重建搜索索引。
@@ -180,8 +204,9 @@ node install/install.mjs --uninstall
 | --- | --- |
 | 菜单没有新增项 | 先刷新页面（客户端半随 bundles 加载）；仍没有则核对 `/api/health`。health 返回 200 但菜单仍空，去渲染进程日志里搜 `entry crashed in 'sidebar.workspaces.session.menu.item'` |
 | 日志出现 `entry crashed in 'sidebar.workspaces.session.menu.item': React error #31 ... object with keys {}` | 0.4.1 之前的问题：`Row` 把 React 传给函数组件的第二个参数（legacy context，恒为空对象 `{}`）当成 children 渲染了，宿主捕获异常后丢掉整条菜单项。升级到 0.4.1 即可恢复（children 只从 `props.children` 取） |
-| `/api/health` 404，但插件目录已在 profile `node_modules` 内 | profile 补丁层 `cordis.patch.yml` 里有 `- id: dsh-session-tools` + `disabled: true`，它盖在 bundle 层之后、把宿主半禁用；删掉这一块即可（`install/install.mjs` 会自动清理并留 `.bak`） |
-| `/api/health` 404 | bundle 未被加载：核对 profile `dsh.profile.bundles`、插件目录是否在 profile `node_modules` 内 |
+| 插件页显示「未安装 / 未运行」，红字 `cannot resolve profile bundle "dsh-session-tools"` | 插件副本被 profile 的 pnpm 清理删掉了（旧安装方式把实体目录直接塞进 `node_modules`，不是声明过的依赖）。跑一次新版 `node install/install.mjs --profile <profile>`，它会改成 `dsh-bundles` + `file:` 依赖并重新 pnpm install，然后重启 DSH |
+| `/api/health` 404，但 `<profile>/dsh-bundles/dsh-session-tools` 已存在 | profile 补丁层 `cordis.patch.yml` 里有 `- id: dsh-session-tools` + `disabled: true`，它盖在 bundle 层之后、把宿主半禁用；删掉这一块即可（`install/install.mjs` 会自动清理并留 `.bak`） |
+| `/api/health` 404 | bundle 未被加载：核对 profile `dsh.profile.bundles` 里有 `dsh-session-tools`、`<profile>/node_modules/dsh-session-tools` 能解析（`node -e "console.log(require.resolve('dsh-session-tools/package.json'))"`） |
 | `503 workspace/unavailable` | 当前 profile 未启用 `workspaceRegistry`（非标准发行版） |
 | 删除后侧栏仍有该行 | 刷新页面；记账与磁盘已清理，界面只是缓存 |
 | 「工作区 ›」展开后没有条目 | 当前只有一个工作区，或该会话不在任何工作区记账里 |

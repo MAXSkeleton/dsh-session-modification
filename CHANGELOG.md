@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.1 — 2026-11-29
+
+- **安装方式修正**：以前把插件实体目录直接塞进 `<profile>/node_modules`，它不是 `dependencies` 里声明过的依赖，
+  profile 跑 `pnpm install` / 清理依赖时会把它当野目录删掉 —— 表现是插件页显示「未安装 / 未运行」、
+  启动日志 `cannot resolve profile bundle "dsh-session-tools"`。
+- 现在安装到 `<profile>/dsh-bundles/dsh-session-tools`，并在 profile `package.json` 里登记
+  `"dsh-session-tools": "file:dsh-bundles/dsh-session-tools"`，由 DSH 自带 pnpm 生成 node_modules 入口；
+  installer 的 install / uninstall 都会自动跑一次 pnpm，并清掉旧方式的残留。
+- README 安装与排障段落同步更新。
+
+## 0.5.0 — 2026-11-28
+
+- 适配 DSH 0.2.2-rc.5（`workspaceRegistry` 方法与会话行 slot 均未变，实测通过）。
+- `/api/info` 默认只返回归档/置顶的**数量**，不再附带大量 id；排查时用 `?full=1`。
+- `/api/health` 增加 `build`（插件文件时间戳）与 `node` 字段，便于确认当前加载的代码版本。
+- 浏览器半：页面在后台时暂停热加载轮询（回到前台立即补一次）；「工作区调整 ›」二级菜单支持 `Esc` 收起。
+- 自测新增 info 载荷断言；仍然 `all checks passed`。
+
 ## 0.4.3 — 2026-11-27
 
 - 新增「退出后自动清空回收站」：DSH 下次启动约 3 秒后，回收站里的会话被永久删除

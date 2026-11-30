@@ -250,9 +250,19 @@ window.__ModuleLoader__.load({
           }
           hide()
         }
+        // Esc 只收起第二页，不惊动宿主菜单；指针在第二页里按 Esc 也走这里。
+        function onKeyDown(event) {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            event.preventDefault()
+            hide()
+          }
+        }
         window.addEventListener('pointerdown', onPointerDown, true)
+        window.addEventListener('keydown', onKeyDown, true)
         return function () {
           window.removeEventListener('pointerdown', onPointerDown, true)
+          window.removeEventListener('keydown', onKeyDown, true)
         }
       }, [open])
 
@@ -496,7 +506,7 @@ window.__ModuleLoader__.load({
     function moduleState() {
       var state = window[STATE_KEY]
       if (state === undefined || state === null) {
-        state = { disposers: [], timer: null, build: null, ctx: null }
+        state = { disposers: [], timer: null, build: null, ctx: null, visibility: null }
         window[STATE_KEY] = state
       }
       return state
@@ -558,7 +568,13 @@ window.__ModuleLoader__.load({
 
     function startBuildWatch(state) {
       if (state.timer !== null) clearInterval(state.timer)
+      if (state.visibility !== null) {
+        document.removeEventListener('visibilitychange', state.visibility)
+        state.visibility = null
+      }
       function check() {
+        // 页面在后台时不打请求：热加载只在用户看得到的页面上有意义。
+        if (document.hidden === true) return
         fetch(BUILD_URL, { cache: 'no-store' }).then(function (response) {
           return response.ok ? response.json() : null
         }).then(function (payload) {
@@ -576,6 +592,10 @@ window.__ModuleLoader__.load({
         })
       }
       state.timer = setInterval(check, 2500)
+      state.visibility = function () {
+        if (document.hidden !== true) check()
+      }
+      document.addEventListener('visibilitychange', state.visibility)
       check()
     }
 

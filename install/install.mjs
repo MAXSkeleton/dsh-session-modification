@@ -2,10 +2,12 @@
 /**
  * dsh-session-tools 安装器（纯 Node，Windows / macOS / Linux 通用）。
  *
- * 做两件事：
- *   1. 把插件目录复制到 `<profile>/node_modules/dsh-session-tools`；
- *   2. 把 `dsh-session-tools` 追加进 `<profile>/package.json` 的
- *      `dsh.profile.bundles`（去重），并备份原文件。
+ * 做三件事：
+ *   1. 把插件源码放进 `<profile>/dsh-bundles/dsh-session-tools`（不进 node_modules，
+ *      pnpm 清理依赖时不会把它当野目录删掉）；
+ *   2. 在 `<profile>/package.json` 里登记 `"dsh-session-tools": "file:dsh-bundles/dsh-session-tools"`
+ *      并追加进 `dsh.profile.bundles`（去重），原文件备份；
+ *   3. 用 DSH 自带的 pnpm 跑一次 `pnpm install`，让 `node_modules` 里有可解析的入口。
  *
  * 用法：
  *   node install/install.mjs                       # 自动找 profile
@@ -15,6 +17,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const PLUGIN = 'dsh-session-tools'
@@ -139,31 +142,86 @@ function clearDisablingPatch(profileDir) {
   return true
 }
 
+function dshPnpm() {
+  // DSH 运行时自带 pnpm：<runtime>/dependencies/{node/bin/node.exe, pnpm/bin/pnpm.cjs}
+  // 从 node.exe 往上找几层，避免不同版本目录深浅不一。
+  let dir = path.dirname(process.execPath)
+  for (let depth = 0; depth < 5; depth += 1) {
+    const candidate = path.join(dir, 'pnpm', 'bin', 'pnpm.cjs')
+    if (fs.existsSync(candidate)) return candidate
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return undefined
+}
+
+function runPnpmInstall(profileDir) {
+  const pnpm = dshPnpm()
+  if (pnpm === undefined) {
+    console.warn('! 没找到 DSH 自带的 pnpm：请手动在 profile 目录执行 `pnpm install`，否则插件入口可能被下次依赖清理删掉。')
+    return false
+  }
+  const result = spawnSync(process.execPath, [pnpm, 'install', '--prefer-offline', '--reporter=append-only'], {
+    cwd: profileDir,
+    stdio: 'inherit',
+    env: { ...process.env, npm_config_confirm_modules_purge: 'false' }
+  })
+  if (result.status !== 0) {
+    console.warn(`! pnpm install 未成功（退出码 ${result.status}）：插件源码已就位，必要时手动执行 pnpm install。`)
+    return false
+  }
+  return true
+}
+
+function withDependency(manifest) {
+  const dependencies = { ...(manifest.dependencies ?? {}) }
+  dependencies[PLUGIN] = `file:dsh-bundles/${PLUGIN}`
+  return { ...manifest, dependencies }
+}
+
+function withoutDependency(manifest) {
+  const dependencies = { ...(manifest.dependencies ?? {}) }
+  delete dependencies[PLUGIN]
+  return { ...manifest, dependencies }
+}
+
 function install(profileDir) {
   const manifest = readManifest(profileDir)
-  const target = path.join(profileDir, 'node_modules', PLUGIN)
-  if (fs.existsSync(target)) removeInstalled(target)
-  copyDir(packageRoot, target)
+  // 源码放在 profile 自己的 dsh-bundles/ 下，用 file: 依赖交给 pnpm 建入口：
+  // 直接往 node_modules 里塞实体目录的话，下一次 pnpm install / prune 会把它当野目录删掉。
+  const source = path.join(profileDir, 'dsh-bundles', PLUGIN)
+  if (fs.existsSync(source)) fs.rmSync(source, { recursive: true, force: true })
+  fs.mkdirSync(path.dirname(source), { recursive: true })
+  copyDir(packageRoot, source)
+
+  const legacy = path.join(profileDir, 'node_modules', PLUGIN)
+  if (fs.existsSync(legacy)) removeInstalled(legacy)
 
   const bundles = Array.isArray(manifest.dsh?.profile?.bundles) ? [...manifest.dsh.profile.bundles] : []
   if (!bundles.includes(PLUGIN)) bundles.push(PLUGIN)
   const deduped = bundles.filter((name, index) => bundles.indexOf(name) === index)
-  writeManifest(profileDir, withBundles(manifest, deduped))
+  writeManifest(profileDir, withDependency(withBundles(manifest, deduped)))
 
-  console.log(`installed ${PLUGIN} -> ${target}`)
+  console.log(`installed ${PLUGIN} -> ${source}`)
+  console.log(`dependency: ${PLUGIN}@file:dsh-bundles/${PLUGIN}`)
   console.log(`bundles (${deduped.length}): ${deduped.join(', ')}`)
   if (clearDisablingPatch(profileDir)) {
     console.log('removed a disabling entry for this plugin from profile cordis.patch.yml (backup kept)')
   }
+  runPnpmInstall(profileDir)
   console.log('restart DSH completely, then open any sidebar session "..." menu.')
 }
 
 function uninstall(profileDir) {
-  const target = path.join(profileDir, 'node_modules', PLUGIN)
-  if (fs.existsSync(target)) removeInstalled(target)
   const manifest = readManifest(profileDir)
+  const source = path.join(profileDir, 'dsh-bundles', PLUGIN)
+  if (fs.existsSync(source)) fs.rmSync(source, { recursive: true, force: true })
+  const legacy = path.join(profileDir, 'node_modules', PLUGIN)
+  if (fs.existsSync(legacy)) removeInstalled(legacy)
   const bundles = (manifest.dsh?.profile?.bundles ?? []).filter((name) => name !== PLUGIN)
-  writeManifest(profileDir, withBundles(manifest, bundles))
+  writeManifest(profileDir, withoutDependency(withBundles(manifest, bundles)))
+  runPnpmInstall(profileDir)
   console.log(`removed ${PLUGIN} from ${profileDir}`)
   console.log('restart DSH to unload it.')
 }
